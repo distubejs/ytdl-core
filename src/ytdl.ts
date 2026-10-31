@@ -99,8 +99,8 @@ export interface DiscoveryOptions extends LookupOptions {
 
 export interface RelatedOptions extends DiscoveryOptions {
   /**
-   * With `music`, continues the radio of this video, an ID or a URL `getInfo` takes, from the looked-up video
-   * instead of starting that video's own radio.
+   * With `music`, asks for the radio of this video, an ID or a URL `getInfo` takes, with the looked-up video as the
+   * current one, instead of that video's own radio.
    */
   readonly radioSeed?: string;
 }
@@ -264,7 +264,8 @@ export class Ytdl {
 
   /**
    * The related videos `getInfo` returns as `relatedVideos`, from one `next` request and no player lookup.
-   * With `music`, the video's YouTube Music radio instead, without the video itself, artists as `author`.
+   * With `music`, the video's YouTube Music radio instead, without the video itself, artists as `author`. YouTube Music
+   * builds the radio for each request, so two calls can return different entries and orders.
    * Takes the same input as {@link getInfo}.
    */
   async getRelated(video: string, options: RelatedOptions = {}): Promise<readonly VideoSummary[]> {
