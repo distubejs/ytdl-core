@@ -32,7 +32,7 @@ export interface ReadOptions extends LookupOptions {
   readonly liveBuffer?: number;
   /** Called after each chunk with the bytes received so far and the total, when known. */
   readonly onProgress?: (event: ProgressEvent) => void;
-  /** Called before each re-resolution after a 403, a failed or stalled request or body, an expired URL or a failed SABR session. */
+  /** Called before each re-resolution after a 403, a failed or stalled request or body, an expired URL or a failed SABR session. A live download also calls it after a 429 or 5xx, then waits one segment. */
   readonly onRetry?: (event: RetryEvent) => void;
 }
 

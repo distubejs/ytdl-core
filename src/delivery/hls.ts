@@ -58,19 +58,21 @@ export async function* readLive(
 ): AsyncGenerator<Uint8Array, void, undefined> {
   let next: number | undefined;
   let freshAt = Date.now();
+  let targetDuration = DEFAULT_TARGET_DURATION;
   poll: for (;;) {
     const polledAt = Date.now();
     const url = session.format.url ?? "";
-    const response = await session.request(url);
+    const response = await session.request(url, { retryLaterMs: targetDuration * 1000 });
     if (!response) continue;
     const text = await session.read(response, (body) => body.text());
     if (text === undefined) continue;
     const playlist = parsePlaylist(text, url);
+    ({ targetDuration } = playlist);
     next ??= startSequence(playlist, liveBuffer);
     let fresh = false;
     for (const segment of playlist.segments) {
       if (segment.sequence < next) continue;
-      const media = await session.request(segment.uri);
+      const media = await session.request(segment.uri, { retryLaterMs: targetDuration * 1000 });
       // A resumed playlist's segment URLs replace the old, expired ones.
       if (!media) continue poll;
       const bytes = await session.read(media, (body) => body.bytes());
@@ -85,6 +87,6 @@ export async function* readLive(
     }
     if (playlist.ended || Date.now() - freshAt >= LIVE_IDLE_MS) return;
     // RFC 8216 6.3.4: reload after a target duration, or half of one when nothing was new.
-    await waitUntil(polledAt + (fresh ? 1000 : 500) * playlist.targetDuration, signal);
+    await waitUntil(polledAt + (fresh ? 1000 : 500) * targetDuration, signal);
   }
 }

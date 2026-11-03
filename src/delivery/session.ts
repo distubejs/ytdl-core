@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { userAgentHeader } from "../clients.ts";
 import { YtdlError } from "../errors.ts";
-import { expectOk, ignore, send } from "../http.ts";
+import { expectOk, ignore, send, statusError } from "../http.ts";
 import type { Delivery, Playback, ReadOptions } from "./index.ts";
 import type { VideoFormat } from "../formats.ts";
 import type { VideoInfo } from "../info.ts";
@@ -51,7 +51,12 @@ export class Session {
 
   async request(
     url: string,
-    { allowNotFound = false, allowBadRequest = false, allowServerError = false } = {},
+    {
+      allowNotFound = false,
+      allowBadRequest = false,
+      allowServerError = false,
+      retryLaterMs,
+    }: { allowNotFound?: boolean; allowBadRequest?: boolean; allowServerError?: boolean; retryLaterMs?: number } = {},
   ): Promise<Response | undefined> {
     if (!(await this.ensureFresh())) return undefined;
     const { itag } = this.format;
@@ -73,10 +78,18 @@ export class Session {
     ) {
       return response;
     }
-    if (response.status !== 403) return expectOk(response, what);
-    response.body?.cancel().catch(ignore);
-    await this.resume("HTTP 403", new YtdlError("REQUEST_FAILED", `${what} answered HTTP 403`));
+    if (response.status === 403) await this.retry(response, 0);
+    else if (retryLaterMs !== undefined && (response.status === 429 || response.status >= 500)) {
+      await this.retry(response, retryLaterMs);
+    } else return expectOk(response, what);
     return undefined;
+  }
+
+  async retry(response: Response, delayMs: number): Promise<void> {
+    response.body?.cancel().catch(ignore);
+    const { status } = response;
+    await this.resume(`HTTP ${status}`, statusError(status, `itag ${this.format.itag}: media`));
+    if (delayMs > 0) await sleep(delayMs, undefined, { signal: this.#signal });
   }
 
   /** Reads a whole body; one that breaks off or stalls resumes and gives `undefined`. */

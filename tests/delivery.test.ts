@@ -840,6 +840,32 @@ describe("live delivery", () => {
     expect(retries).toEqual([{ attempt: 1, client: "visionos", reason: "response broke off" }]);
   });
 
+  test.each([429, 503])(
+    "a segment that answers %i once is requested again a target duration later and emitted once",
+    async (status) => {
+      const playlists = [playlist(10, 15, false, 1), playlist(13, 18, false, 1), playlist(16, 19, true, 1)];
+      let polls = 0;
+      let failed = false;
+      const server = mediaServer(new Uint8Array(), ({ url }) => {
+        if (url.pathname.endsWith(".m3u8")) return new Response(playlists[Math.min(polls++, playlists.length - 1)]);
+        if (url.pathname.endsWith("/seg/14.ts") && !failed) {
+          failed = true;
+          return new Response(null, { status });
+        }
+        return new Response(`${/\/seg\/(\d+)\.ts$/u.exec(url.pathname)?.[1]},`);
+      });
+      const { input, retries } = setup({ fetch: server.fetch, format: hlsFormat(), options: { liveBuffer: 3000 } });
+
+      const { data, errors } = await collectLive(input);
+      const [first, again] = server.requests.filter(({ url }) => url.pathname.endsWith("/seg/14.ts"));
+
+      expect(errors).toEqual([]);
+      expect(new TextDecoder().decode(data)).toBe("13,14,15,16,17,18,19,");
+      expect(retries).toEqual([{ attempt: 1, client: "visionos", reason: `HTTP ${status}` }]);
+      expect(again!.at - first!.at).toBeGreaterThanOrEqual(1000);
+    },
+  );
+
   test("overlapping playlist refreshes emit each segment once, in order, until ENDLIST", async () => {
     const playlists = [playlist(10, 15), playlist(13, 18), playlist(16, 19, true)];
     let polls = 0;
@@ -1078,15 +1104,37 @@ describe("live DASH delivery", () => {
     expect(skipped).toEqual([]);
   });
 
-  test("a server error at the head fails the stream", async () => {
+  test.each([429, 503])("a %i once requests the segment again a segment duration later", async (status) => {
+    let failed = false;
     const { server } = dashOrigin({
-      answer: (sq) => (sq === 20 ? new Response(null, { status: 500, headers: { "x-head-seqnum": "20" } }) : undefined),
+      answer: (sq) => (sq === 19 && !failed ? ((failed = true), new Response(null, { status })) : undefined),
     });
-    const { data, errors } = await collectLive(dashSetup(server.fetch).input);
+    const { input, retries } = dashSetup(server.fetch);
+    const { data, errors } = await collectLive(input);
+    const [first, again] = server.requests.filter(({ url }) => url.searchParams.get("sq") === "19");
 
-    expect(new TextDecoder().decode(data)).toBe("17,18,19,");
+    expect(errors).toEqual([]);
+    expect(new TextDecoder().decode(data)).toBe("17,18,19,20,21,22,23,");
+    expect(retries).toEqual([{ attempt: 1, client: "visionos", reason: `HTTP ${status}` }]);
+    expect(again!.at - first!.at).toBeGreaterThanOrEqual(10);
+  });
+
+  test("a segment that always answers 502 fails the stream after three resumes", async () => {
+    const { server } = dashOrigin({ answer: (sq) => (sq === 19 ? new Response(null, { status: 502 }) : undefined) });
+    const { input, retries } = dashSetup(server.fetch);
+    const { data, errors } = await collectLive(input);
+
+    expect(new TextDecoder().decode(data)).toBe("17,18,");
+    expect(retries.map(({ attempt, reason }) => ({ attempt, reason }))).toEqual([
+      { attempt: 1, reason: "HTTP 502" },
+      { attempt: 2, reason: "HTTP 502" },
+      { attempt: 3, reason: "HTTP 502" },
+    ]);
     expect(errors).toEqual([
-      expect.objectContaining({ code: "REQUEST_FAILED", message: "itag 251: media answered HTTP 500" }),
+      expect.objectContaining({
+        code: "REQUEST_FAILED",
+        cause: expect.objectContaining({ code: "REQUEST_FAILED", message: "itag 251: media answered HTTP 502" }),
+      }),
     ]);
   });
 
