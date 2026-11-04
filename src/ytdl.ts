@@ -37,7 +37,7 @@ import { type GetPoToken, lazyPoTokenProvider } from "./po-token/index.ts";
 import type { Client } from "./clients.ts";
 
 export interface YtdlOptions {
-  /** `Cookie` header or Netscape cookie export of a signed-in YouTube session. */
+  /** `Cookie` header or Netscape cookie export of a signed-in YouTube session; `setCookie` replaces it later. */
   readonly cookie?: string;
   /** Mints PO tokens in place of the instance's own `createPoTokenProvider()`, started on its first mint. */
   readonly getPoToken?: GetPoToken;
@@ -82,6 +82,17 @@ export interface YtdlOptions {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
+function account(
+  cookie: string | undefined,
+  clients: readonly Client[],
+  fetcher: typeof fetch,
+): CookieAuth | undefined {
+  if (planClients({ clients, cookie: cookie !== undefined }, new Map(), 0).length === 0) {
+    throw new YtdlError("INVALID_ARGUMENT", "every listed client needs a cookie this instance lacks");
+  }
+  return cookie === undefined ? undefined : new CookieAuth({ cookie, fetch: fetcher });
+}
+
 export interface LookupOptions {
   /** Aborting it cancels the lookup or download. */
   readonly signal?: AbortSignal;
@@ -117,9 +128,11 @@ export interface SearchOptions extends ListOptions {
 
 /**
  * One YouTube session: visitor data, blocked clients, account and PO tokens belong to the
- * instance. Use one instance per account or network identity.
+ * instance. Use one instance per network identity; `setCookie` switches its account in place.
  */
 export class Ytdl {
+  readonly #clients: readonly Client[];
+  readonly #fetch: typeof fetch;
   readonly #innertube: InnerTube;
   readonly #resolver: Resolver;
   readonly #delivery: Delivery;
@@ -147,17 +160,16 @@ export class Ytdl {
     ) {
       throw new YtdlError("INVALID_ARGUMENT", "clients must list distinct Client values");
     }
-    if (planClients({ clients, cookie: options.cookie !== undefined }, new Map(), 0).length === 0) {
-      throw new YtdlError("INVALID_ARGUMENT", "every listed client needs a cookie this instance lacks");
-    }
     const fetcher = timed(consented(options.fetch ?? globalThis.fetch.bind(globalThis)), timeoutMs);
+    const auth = account(options.cookie, clients, fetcher);
+    this.#clients = clients;
+    this.#fetch = fetcher;
     this.#innertube = new InnerTube({
       fetch: fetcher,
       lang: options.lang,
       country: options.country,
       utcOffsetMinutes: options.utcOffsetMinutes,
     });
-    const auth = options.cookie === undefined ? undefined : new CookieAuth({ cookie: options.cookie, fetch: fetcher });
     const getPoToken = options.getPoToken ?? lazyPoTokenProvider({ fetch: options.fetch, timeoutMs });
     this.#resolver = new Resolver({
       innertube: this.#innertube,
@@ -171,6 +183,16 @@ export class Ytdl {
       resume: (request) => resumeInfo(this.#innertube, this.#resolver, request),
       mintPoToken: (info, signal) => getPoToken({ contentBinding: info.videoDetails.id, client: info.client, signal }),
     };
+  }
+
+  /**
+   * Signs lookups that start from now on in with `cookie`, in any form the `cookie` option takes, or signs them out
+   * with `undefined`. Lookups already running finish with the previous cookie, and a running download or `Media` read
+   * re-resolves with the new one. Forgets the blocks of clients that can sign in. Throws `INVALID_ARGUMENT` and keeps
+   * the previous cookie when `cookie` is signed out, or when every listed client needs a cookie and it is `undefined`.
+   */
+  setCookie(cookie: string | undefined): void {
+    this.#resolver.setAuth(account(cookie, this.#clients, this.#fetch));
   }
 
   /**

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { CookieAuth } from "../src/auth.ts";
 import { YtdlError } from "../src/errors.ts";
 import { Client, Ytdl } from "../src/index.ts";
-import { fakeYouTube, unplayable } from "./fake-youtube.ts";
+import { audioFormat, fakeYouTube, type FakeOptions, MEDIA_HOST, playable, TV, unplayable } from "./fake-youtube.ts";
 import { fakeFetch } from "./fixtures/auth/fake-fetch.ts";
 
 const NOW = 1_700_000_000_000;
@@ -156,5 +156,135 @@ describe("account options", () => {
       expect.objectContaining({ code: "INVALID_ARGUMENT" }),
     );
     expect(fetch.calls).toHaveLength(0);
+  });
+});
+
+const VIDEO_ID = "aqz-KE-bpKQ";
+const COOKIE_A = "SAPISID=sapisid-a; LOGIN_INFO=login-a";
+const COOKIE_B = "SAPISID=sapisid-b; LOGIN_INFO=login-b";
+const account = (headers: Headers) => (headers.get("Cookie")?.includes("sapisid-b") ? "b" : "a");
+
+function signedInYouTube(options: FakeOptions, media?: (url: URL) => Promise<Response> | undefined) {
+  const yt = fakeYouTube(options);
+  const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url !== `${ORIGIN}/`) return (media?.(new URL(url)) ?? yt.fetch(input, init)) as Promise<Response>;
+    yt.requests.push({ url, init });
+    return homePage(`"DATASYNC_ID":"sync-${account(new Headers(init?.headers))}||","LOGGED_IN":true`);
+  }) as typeof globalThis.fetch;
+  return { ...yt, fetch };
+}
+
+const signedIn = { playerId: "aaaa0006", getPoToken: () => Promise.resolve("po-token") };
+
+describe("setCookie", () => {
+  test("later lookups send only the new cookie and its Data Sync ID", async () => {
+    const yt = signedInYouTube({ player: () => playable(VIDEO_ID) });
+    const ytdl = new Ytdl({ ...signedIn, cookie: COOKIE_A, fetch: yt.fetch, clients: [Client.WebCreator] });
+
+    await ytdl.getInfo(VIDEO_ID);
+    ytdl.setCookie(COOKIE_B);
+    await ytdl.getInfo(VIDEO_ID);
+
+    expect(
+      yt.playerCalls
+        .filter((call) => call.client !== "WEB")
+        .map((call) => [call.headers.get("Cookie"), call.headers.get("X-Goog-Visitor-Id")]),
+    ).toEqual([
+      [COOKIE_A, "sync-a||"],
+      [COOKIE_B, "sync-b||"],
+    ]);
+  });
+
+  test("undefined signs the instance out", async () => {
+    const yt = signedInYouTube({ player: () => unplayable("LOGIN_REQUIRED", "Sign in to confirm your age") });
+    const ytdl = new Ytdl({ ...signedIn, cookie: COOKIE_A, fetch: yt.fetch, clients: [Client.Tv] });
+
+    ytdl.setCookie(undefined);
+    expect(await codeOf(ytdl.getInfo(VIDEO_ID))).toBe("AGE_RESTRICTED");
+
+    const sent = yt.requests.map(({ init }) => new Headers(init?.headers));
+    expect(yt.playerCalls.map((call) => call.client)).toContain(TV);
+    expect(sent.filter((headers) => headers.has("Authorization"))).toEqual([]);
+    expect(new Set(sent.map((headers) => headers.get("Cookie")).filter((cookie) => cookie !== null))).toEqual(
+      new Set(["SOCS=CAI"]),
+    );
+  });
+
+  test("a rejected cookie throws INVALID_ARGUMENT and keeps the old one", async () => {
+    const yt = signedInYouTube({ player: () => playable(VIDEO_ID) });
+    const ytdl = new Ytdl({ ...signedIn, cookie: COOKIE_A, fetch: yt.fetch, clients: [Client.WebCreator] });
+
+    for (const cookie of [undefined, "PREF=hl=en; __Secure-1PAPISID=one-p-value-bbbb"]) {
+      expect(() => ytdl.setCookie(cookie)).toThrow(expect.objectContaining({ code: "INVALID_ARGUMENT" }));
+    }
+    expect(yt.requests).toHaveLength(0);
+    await ytdl.getInfo(VIDEO_ID);
+
+    expect(yt.playerCalls.filter((call) => call.client !== "WEB").map((call) => call.headers.get("Cookie"))).toEqual([
+      COOKIE_A,
+    ]);
+  });
+
+  test("a running download re-resolves with the new cookie and loses no byte", async () => {
+    const source = new Uint8Array(2500).map((_, index) => index % 251);
+    const blocked = deferred<void>();
+    const release = deferred<void>();
+    const yt = signedInYouTube(
+      {
+        player: ({ headers }) =>
+          playable(VIDEO_ID, [
+            audioFormat(251, {
+              url: `${MEDIA_HOST}?itag=251&expire=4102444800&acct=${account(headers)}`,
+              contentLength: String(source.length),
+            }),
+          ]),
+      },
+      (url) => {
+        if (!url.href.startsWith(MEDIA_HOST)) return undefined;
+        const [start = 0, end = 0] = (url.searchParams.get("range") ?? "").split("-").map(Number);
+        if (url.searchParams.get("acct") === "a" && start >= 1000) {
+          blocked.resolve();
+          return release.promise.then(() => new Response(null, { status: 403 }));
+        }
+        return Promise.resolve(new Response(source.slice(start, end + 1)));
+      },
+    );
+    const ytdl = new Ytdl({ ...signedIn, cookie: COOKIE_A, fetch: yt.fetch, clients: [Client.WebCreator] });
+
+    const chunks = ytdl.download(VIDEO_ID, { chunkSize: 1000 }).toArray();
+    await blocked.promise;
+    ytdl.setCookie(COOKIE_B);
+    release.resolve();
+
+    expect(new Uint8Array(Buffer.concat(await chunks))).toEqual(source);
+    expect(yt.playerCalls.filter((call) => call.client !== "WEB").map((call) => call.headers.get("Cookie"))).toEqual([
+      COOKIE_A,
+      COOKIE_B,
+    ]);
+  });
+
+  test("forgets the blocks of clients that can sign in and keeps the others", async () => {
+    const yt = signedInYouTube({
+      player: ({ client }) =>
+        playable(VIDEO_ID, [audioFormat(251, { url: `${MEDIA_HOST}?itag=251&expire=4102444800&c=${client}` })]),
+      media: (url) => {
+        const [start = 0, end = 0] = (url.searchParams.get("range") ?? "").split("-").map(Number);
+        return start >= 1000 ? new Response(null, { status: 403 }) : new Response(new Uint8Array(end - start + 1));
+      },
+    });
+    const ytdl = new Ytdl({ ...signedIn, cookie: COOKIE_A, fetch: yt.fetch, clients: [Client.VisionOS, Client.Tv] });
+    const retries: string[] = [];
+    await ytdl
+      .download(VIDEO_ID, { chunkSize: 1000, onRetry: ({ client }) => retries.push(client) })
+      .toArray()
+      .catch(() => undefined);
+    expect(retries).toEqual(["visionos", "visionos", "tv"]);
+    const asked = yt.playerCalls.length;
+
+    ytdl.setCookie(COOKIE_B);
+    await ytdl.getInfo(VIDEO_ID);
+
+    expect(yt.playerCalls[asked]?.client).toBe(TV);
   });
 });

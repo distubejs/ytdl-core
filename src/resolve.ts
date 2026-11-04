@@ -153,17 +153,27 @@ function failure(
 export class Resolver {
   readonly #options: ResolverOptions;
   readonly #blocked = new Map<Client, number>();
+  #auth: CookieAuth | undefined;
 
   constructor(options: ResolverOptions) {
     this.#options = options;
+    this.#auth = options.auth;
   }
 
   block(client: Client): void {
     this.#blocked.set(client, Date.now());
   }
 
+  setAuth(auth: CookieAuth | undefined): void {
+    this.#auth = auth;
+    for (const client of this.#blocked.keys()) {
+      if (CLIENTS[client].account !== "none") this.#blocked.delete(client);
+    }
+  }
+
   async resolve(videoId: string, options: ResolveOptions): Promise<Resolution> {
-    const { innertube, clients, auth } = this.#options;
+    const { innertube, clients } = this.#options;
+    const auth = this.#auth;
     const attempts: Attempt[] = [];
     let rungs = planClients({ clients, cookie: auth !== undefined }, this.#blocked, Date.now());
     if (options.prefer) {
@@ -174,7 +184,7 @@ export class Resolver {
       options.signal?.throwIfAborted();
       let replacedVisitor = false;
       for (;;) {
-        const result = await this.#tryRung(rung, videoId, options);
+        const result = await this.#tryRung(rung, auth, videoId, options);
         if ("formats" in result) return { ...result, attempts: records(attempts) };
         if (result.code === "BOT_CHECK" && !rung.signedIn && !replacedVisitor) {
           replacedVisitor = true;
@@ -210,10 +220,11 @@ export class Resolver {
 
   async #tryRung(
     rung: Rung,
+    auth: CookieAuth | undefined,
     videoId: string,
     options: ResolveOptions,
   ): Promise<Omit<Resolution, "attempts"> | RungFailure> {
-    const { innertube, auth, getPoToken, playerId } = this.#options;
+    const { innertube, getPoToken, playerId } = this.#options;
     const { signal } = options;
     const client = CLIENTS[rung.client];
     let step: AttemptStep = "player";
