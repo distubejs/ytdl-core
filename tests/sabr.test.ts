@@ -23,7 +23,6 @@ interface Setup extends Omit<SabrServerOptions, "formats" | "failOn"> {
   readonly formats?: readonly SabrFormatSpec[];
   readonly player?: FakeOptions["player"];
   readonly media?: FakeOptions["media"];
-  /** Fails every POST from this 0-based index until the download resolves the video again. */
   readonly failFrom?: number;
   readonly getPoToken?: (request: PoTokenRequest) => Promise<string>;
 }
@@ -62,7 +61,6 @@ function downloadError(ytdl: Ytdl, options: DownloadOptions): Promise<unknown> {
     );
 }
 
-/** An init segment of 1,000 bytes, then 1,000 bytes per 10 seconds. */
 const tenSecondSegments = (count: number): SabrFormatSpec => ({
   itag: 251,
   mimeType: OPUS,

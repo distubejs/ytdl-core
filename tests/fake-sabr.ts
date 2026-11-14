@@ -22,16 +22,12 @@ export interface SabrFormatSpec {
   readonly itag: number;
   /** `audio/...` or `video/...`; googlevideo derives the track type from it. */
   readonly mimeType: string;
-  /** The whole file; the server splits it into an init segment plus `segments` media segments. */
   readonly bytes: Uint8Array;
-  /** Media segment count, default 4. */
   readonly segments?: number;
-  /** Default 100 seconds, split evenly across the segments. */
   readonly durationMs?: number;
   readonly isDrc?: boolean;
   readonly audioTrackId?: string;
   readonly bitrate?: number;
-  /** Video only, default 1280x720. */
   readonly width?: number;
   readonly height?: number;
 }
@@ -69,7 +65,6 @@ function adaptiveFormat(format: SabrFormatSpec): Record<string, unknown> {
   };
 }
 
-/** A playable `/player` answer whose adaptive formats have no URL and stream through `SABR_URL`. */
 export function sabrPlayable(
   videoId: string,
   formats: readonly SabrFormatSpec[],
@@ -89,24 +84,17 @@ export function sabrPlayable(
 
 export interface SabrServerOptions {
   readonly formats: readonly SabrFormatSpec[];
-  /** Answers HTTP 500 to each POST (0-based index) it returns true for. */
   readonly failOn?: (index: number) => boolean;
-  /** Answer STREAM_PROTECTION_STATUS 2 (pending) and withhold media until a POST carries a PO token. */
   readonly requireAttestation?: boolean;
-  /** Leaves `segmentByteRangeStart` off the media headers of each POST (0-based index) it returns true for. */
   readonly omitByteOffsets?: (index: number) => boolean;
-  /** Answer a session's first POST past time 0 with the init segment only; googlevideo then rewinds to time 0. */
   readonly initOnlyOnLateStart?: boolean;
-  /** Answer the first request for this 1-based media segment with the segment after it, as a dropped partial segment does. */
   readonly skipSegmentOnce?: number;
 }
 
 export interface SabrRequest {
   readonly playerTimeMs: number;
   readonly itags: readonly number[];
-  /** The attested PO token's bytes as text. */
   readonly poToken: string | undefined;
-  /** The `n` query value; the synthetic player solves `xyz` to `xyz3`. */
   readonly n: string | null;
 }
 
@@ -130,7 +118,6 @@ function splitIntoSegments(format: SabrFormatSpec): { init: Uint8Array; media: S
   return { init: format.bytes.subarray(0, cut(1)), media };
 }
 
-/** Answers POSTs to `SABR_URL`; `fetch(inner)` sends every other request to `inner`, `requests` has one entry per POST. */
 export function sabrServer(options: SabrServerOptions) {
   const requests: SabrRequest[] = [];
   let skipped = false;
@@ -169,8 +156,7 @@ export function sabrServer(options: SabrServerOptions) {
               (tracks === EnabledTrackTypes.AUDIO_ONLY) === isAudio(format)) &&
             selected.some((id) => trackKey(id) === key),
         );
-    // SabrStream lists a format here once it has seen its FORMAT_INITIALIZATION_METADATA,
-    // whether or not the init segment arrived, so both travel in one response.
+    // SabrStream lists a format once it has seen its FORMAT_INITIALIZATION_METADATA, even before the init segment arrives.
     const initialized = new Set(body.initializationFormatIds.map(trackKey));
     const initOnly = options.initOnlyOnLateStart === true && initialized.size === 0 && playerTimeMs > 0;
 

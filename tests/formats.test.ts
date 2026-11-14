@@ -4,8 +4,6 @@ import { chooseFormat, Quality, YtdlError } from "../src/index.ts";
 import type { ChooseFormatOptions, FormatCriteria, VideoFormat } from "../src/index.ts";
 import { fixture } from "./fake-youtube.ts";
 
-// The adaptive formats of a recorded VISIONOS answer, plus one muxed format. Assertions hold for any
-// recording, so YouTube changing its itags or format list only means a new fixture.
 const recorded = parseFormats(fixture("player-visionos.json"), "visionos").map((format) => ({
   ...format.metadata,
   url: format.url ?? "",

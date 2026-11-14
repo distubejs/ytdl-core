@@ -73,7 +73,6 @@ export async function* readLive(
     for (const segment of playlist.segments) {
       if (segment.sequence < next) continue;
       const media = await session.request(segment.uri, { retryLaterMs: targetDuration * 1000 });
-      // A resumed playlist's segment URLs replace the old, expired ones.
       if (!media) continue poll;
       const bytes = await session.read(media, (body) => body.bytes());
       if (!bytes) continue poll;

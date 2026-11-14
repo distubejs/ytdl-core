@@ -3,22 +3,6 @@ import { describe, expect, test } from "bun:test";
 import { SearchType, Ytdl, YtdlError, YtdlErrorCode, type YtdlOptions } from "../src/index.ts";
 import { fakeYouTube, fixture, playable } from "./fake-youtube.ts";
 
-// Recorded 2026-10-20 from WEB with visitor data. Search: "blender open movie" with the video filter, first and
-// continuation page, Blender uploads only. Mixed: "nasa jpl" without a filter, NASA uploads, channels, a shelf, a
-// Shorts shelf and a playlist. Live: the live filter for "NASA", its one result relabelled as NASA's ISS stream.
-// Unbadged, recorded 2026-10-21 with the video filter: NASA's ISS stream, live without a badge, from "nasa live", then
-// NASA's scheduled "Artemis Acceleration" stream, from its title. Playlist: PL2aBZuCeDwlRF14ds9UR1uVpLRjDQy7d5 (NASA,
-// Perseverance Mars Rover), both pages. Short playlist: PL6B3937A5D230E335 (Blender, Official Blender Open Movies), one
-// page with only a section-level continuation, and its page header rows and description recorded 2026-10-22. Missing: the
-// answer for a well-formed unknown playlist ID. Recorded 2026-10-22: playlists, the playlist filter for "taylor swift"
-// and "lofi hip hop" across two pages, its artist-channel list without its count badge and one list relabelled as an
-// RDEM mix; badges, "taylor swift" with the video filter, an official-artist result and one without badges; resolve,
-// /@TaylorSwift; uploads, that channel's uploads list. Every answer is trimmed to the parsed fields; tracking, visitor
-// data and onesie URLs are gone, and the search continuation tokens, which encode third-party IDs, are replaced by labels.
-// Recorded 2026-10-28 from YouTube Music's WEB_REMIX without visitor data: song search for "kevin macleod", both pages, its
-// one third-party row relabelled; a two-artist explicit row from another song search, relabelled; suggestions for
-// "kevin macl"; the radio of 4jTzgLFd5_4 (Kevin MacLeod, CC BY), its third-party entries relabelled. Recorded 2026-10-30
-// from WEB_REMIX with visitor data: the next answer for the well-formed unknown ID aaaaaaaaaaa, its queue header only.
 const SEARCH_PAGE = fixture("search-web.json");
 const SEARCH_NEXT_PAGE = fixture("search-continuation-web.json");
 const MIXED_PAGE = fixture("search-mixed-web.json");
@@ -38,6 +22,7 @@ const CHANNEL_ID = "UCqECaJ8Gagnn7YCbPEzWH6g";
 const NEXT = fixture("next-web.json");
 const SUGGESTIONS = readFileSync(new URL("./fixtures/innertube/suggest-blender.txt", import.meta.url), "utf8");
 const VIDEO_ID = "aqz-KE-bpKQ";
+// Kevin MacLeod (4jTzgLFd5_4), CC BY.
 const SONGS_PAGE = fixture("search-songs-music.json");
 const SONGS_NEXT_PAGE = fixture("search-songs-continuation-music.json");
 const SONG_BADGES_PAGE = fixture("search-songs-badges-music.json");
@@ -882,7 +867,6 @@ describe("channel uploads", () => {
     expect(station?.thumbnails.length).toBeGreaterThan(0);
   });
 
-  // Trimmed from NASA's uploads, recorded 2026-10-28; the premiere row is another channel's upcoming premiere.
   test.each([
     ["scheduled stream", ["12 waiting", "Scheduled for 10/29/26, 10:30 AM"]],
     ["premiere", ["Premieres 10/31/26, 4:00 PM"]],

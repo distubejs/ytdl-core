@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { CaptionFormat, Ytdl, YtdlError } from "../src/index.ts";
 import { audioFormat, fakeYouTube, fixture, MEDIA_HOST, playable } from "./fake-youtube.ts";
 
-// Recorded 2026-10-20 from the VISIONOS player response for yuT7iQC-yro (NASA, public domain): `captions` kept as
-// served, signatures, `ei` and `expire` replaced by placeholders, and a minimal playable body added.
 const ID = "yuT7iQC-yro";
 const RECORDED = fixture("captions-player.json");
 

@@ -92,7 +92,6 @@ export class Session {
     if (delayMs > 0) await sleep(delayMs, undefined, { signal: this.#signal });
   }
 
-  /** Reads a whole body; one that breaks off or stalls resumes and gives `undefined`. */
   async read<T>(response: Response, parse: (body: Response) => Promise<T>): Promise<T | undefined> {
     try {
       return await parse(response);

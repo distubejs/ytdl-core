@@ -35,7 +35,6 @@ function pseudoRandomBytes(length: number): Uint8Array {
 
 interface MediaRequest {
   readonly url: URL;
-  /** `gen` query parameter: 1 for the first URL, +1 per resume. */
   readonly generation: number;
   readonly start: number;
   readonly end: number;
@@ -45,7 +44,6 @@ interface MediaRequest {
 
 type Handler = (request: MediaRequest) => Response | Promise<Response> | undefined;
 
-/** Serves `content` honoring `range=start-end`; `handler` overrides single answers. */
 const MEDIA_BUDGET = 200;
 
 function mediaServer(content: Uint8Array, handler?: Handler, budget = MEDIA_BUDGET) {
@@ -90,7 +88,6 @@ interface Setup {
   readonly options?: ReadOptions;
   readonly info?: VideoInfo;
   readonly format?: VideoFormat;
-  /** Replaces the default resume, which returns the next URL generation. */
   readonly resume?: Delivery["resume"];
 }
 
@@ -157,7 +154,6 @@ function nextMacrotask(): Promise<void> {
   return received.finally(() => port1.close());
 }
 
-/** Collects a live read under fake timers, firing the next timer whenever the read waits on one. */
 async function collectLive(input: Input): Promise<{ data: Uint8Array; errors: unknown[] }> {
   jest.useFakeTimers();
   try {
@@ -185,7 +181,6 @@ function serverError(): Response {
   return new Response(null, { status: 500 });
 }
 
-/** Sends `bytes`, then fails the body like a reset connection. */
 function brokenAfter(bytes: Uint8Array, init?: ResponseInit): Response {
   return new Response(
     new ReadableStream({
@@ -202,7 +197,6 @@ function resetConnection(): never {
   throw new TypeError("connection reset");
 }
 
-/** A ranged download whose window at byte `start` gets `answer`. */
 function failingAt(start: number, answer: () => Response, resume?: Delivery["resume"]) {
   const server = mediaServer(SOURCE, (request) => (request.start === start ? answer() : undefined));
   return setup({ fetch: server.fetch, options: { chunkSize: 1000 }, resume });
@@ -231,7 +225,6 @@ describe("ranged delivery", () => {
 
     expect(errors).toEqual([]);
     expect(data).toEqual(SOURCE);
-    // Each block follows progress, so each is a first attempt.
     expect(
       resumes.map(({ format: failed, attempt }) => ({ itag: failed.itag, client: failed.client, attempt })),
     ).toEqual([
@@ -246,7 +239,6 @@ describe("ranged delivery", () => {
 
   test("resumes mid-window from the next unreceived byte", async () => {
     const server = mediaServer(SOURCE, ({ generation, start }) => {
-      // A short answer leaves the window half read; the follow-up for its rest is blocked.
       if (generation === 1 && start === 1000) return new Response(SOURCE.slice(1000, 1500));
       if (generation === 1 && start === 1500) return forbidden();
       return undefined;
@@ -570,7 +562,6 @@ describe("ranged delivery", () => {
     let stream: Readable | undefined;
     const { input } = setup({
       fetch: server.fetch,
-      // Ignores its signal on purpose: delivery itself must not continue.
       resume: async ({ signal }) => {
         resumeSignal = signal;
         stream?.destroy();
@@ -882,7 +873,6 @@ describe("live delivery", () => {
     const { data, errors } = await collectNode(nodeStream(input));
 
     expect(errors).toEqual([]);
-    // 3 s behind the edge of the first playlist is segment 13.
     expect(new TextDecoder().decode(data)).toBe("13,14,15,16,17,18,19,");
     expect(polls).toBe(3);
   });
@@ -959,10 +949,6 @@ describe("live delivery", () => {
 
 const DASH_BUDGET = 10_000;
 
-/**
- * A live DASH origin: segments 10 ms long; `sq=head+1` waits for the next segment until `last`. A request without `sq`
- * answers the init segment; one behind the window answers `behind`.
- */
 function dashOrigin({
   head = 20,
   last = 23,

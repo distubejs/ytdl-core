@@ -17,7 +17,6 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefine
 
 const timeoutError = (ms: number) => new DOMException(`No response within ${ms} ms`, "TimeoutError");
 
-/** Fails a request whose headers, or whose next body chunk, take longer than `ms`. */
 export function timed(fetchFn: typeof fetch, ms: number): typeof fetch {
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const controller = new AbortController();

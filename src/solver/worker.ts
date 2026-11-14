@@ -174,7 +174,6 @@ function playerBody(program: ESTree.Program): { block: ESTree.BlockStatement; sk
     const call = second.expression;
     if (call.type === "CallExpression" && call.callee.type === "FunctionExpression" && call.callee.body) {
       const block = call.callee.body;
-      // Drop `var window = this;` so `window` is the stub.
       const head = block.body[0];
       const isWindow =
         head?.type === "VariableDeclaration" &&

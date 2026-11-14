@@ -1,7 +1,4 @@
 name: Publish
-# Tag the release commit `chore(Release): <version>` with its version (for example `5.0.0`). CI checks
-# that commit, verifies, packs and publishes it with provenance through npm trusted publishing, then creates
-# the GitHub release. A prerelease goes to the npm `next` tag and is marked prerelease on GitHub.
 # Trusted publishing cannot run `npm deprecate`, so a maintainer deprecates an old major by hand with 2FA.
 on:
   push:

@@ -2,8 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chooseFormat, Quality, Ytdl, YtdlError } from "../src/index.ts";
 import { audioFormat, fakeYouTube, fixture, playable, VISIONOS } from "./fake-youtube.ts";
 
-// Recorded 2026-10-20 from VISIONOS and WEB `next` for aqz-KE-bpKQ (Big Buck Bunny, CC BY 3.0), personal data
-// removed and related videos relabelled as Blender open movies.
+// Big Buck Bunny (aqz-KE-bpKQ), CC BY 3.0.
 const ID = "aqz-KE-bpKQ";
 const PLAYER = fixture("player-visionos.json");
 const NEXT = fixture("next-web.json");
@@ -92,9 +91,7 @@ describe("getInfo details", () => {
       subscriberCount: 1_250_000,
     });
     expect(details.storyboards).toHaveLength(3);
-    // Level 0 is one sheet; the others page through sheets with `$M`.
     expect(details.storyboards[1]?.templateUrl).toContain("M$M.jpg");
-    // Four lockups; the mix playlist is not a video.
     expect(info.relatedVideos.map((video) => video.id)).toEqual(["eRsGyueVLvQ", "R6MlUcmOul8", "Y-rmzh0PI3c"]);
     expect(info.relatedVideos[2]).toMatchObject({
       author: { name: "Blender" },

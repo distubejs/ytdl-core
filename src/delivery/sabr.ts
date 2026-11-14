@@ -140,7 +140,7 @@ export async function* readSabr(
       if (track.type === (format.hasVideo ? "video" : "audio")) wantedTrack = track;
     });
     stream.on("trackStateUpdate", queueRecorded);
-    // Known ceiling: a deep first `range.start` starts at time 0 because no offsets are known yet; parsing the format's `indexRange` (sidx) would map bytes to time up front.
+    // Known ceiling: a deep first `range.start` starts at time 0; the format's `indexRange` (sidx) would map bytes to time.
     const sessionStartMs =
       startTimeMs === undefined
         ? lastBoundaryAtOrBefore(timeAtByte, position)?.timeMs

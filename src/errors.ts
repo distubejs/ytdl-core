@@ -17,7 +17,6 @@ export const YtdlErrorCode = {
    * channel or no live stream.
    */
   NOT_FOUND: "NOT_FOUND",
-  /** The video is private. */
   PRIVATE: "PRIVATE",
   /** The video needs the cookie of an age-verified account. */
   AGE_RESTRICTED: "AGE_RESTRICTED",

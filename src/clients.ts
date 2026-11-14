@@ -41,7 +41,6 @@ export interface ClientDefinition {
   readonly needsPlayer: boolean;
   readonly poToken: boolean;
   readonly account: "none" | "optional" | "required";
-  /** Asks with the visitor data and host flags of the video's embed page. */
   readonly embedded: boolean;
 }
 

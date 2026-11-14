@@ -23,16 +23,16 @@ const LIVE_MS = 3 * 60_000;
 const PROBE_BYTES = 2 * 1024 * 1024;
 
 const VIDEOS = {
-  normal: "aqz-KE-bpKQ", // Big Buck Bunny, Blender, CC BY 3.0
-  long: "KG6SL6Mf7ak", // NASA ISS views, 2 h 39 min
-  short: "yuT7iQC-yro", // NASA
-  kids: "wZK2xTNzgq8", // NASA Space Place, made for kids: VISIONOS lists no formats
-  live: "https://www.youtube.com/@LofiGirl/live", // 24/7 lofi hip hop radio
+  normal: "aqz-KE-bpKQ", // Big Buck Bunny, CC BY 3.0
+  long: "KG6SL6Mf7ak",
+  short: "yuT7iQC-yro",
+  kids: "wZK2xTNzgq8", // made for kids: VISIONOS lists no formats
+  live: "https://www.youtube.com/@LofiGirl/live",
 } as const;
 const SEARCH_QUERY = "blender open movie";
 const MUSIC_QUERY = "kevin macleod"; // CC BY music
 const MUSIC_SONG = "4jTzgLFd5_4"; // Kevin MacLeod, Clear Air - Somewhere Sunny, CC BY
-const PLAYLIST = "PL2aBZuCeDwlRF14ds9UR1uVpLRjDQy7d5"; // NASA, Perseverance Mars Rover, over 100 entries
+const PLAYLIST = "PL2aBZuCeDwlRF14ds9UR1uVpLRjDQy7d5";
 
 const EJS_COMMIT = "68448fa"; // yt-dlp/ejs src/yt/solver/test/tests.ts, Unlicense
 

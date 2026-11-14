@@ -173,7 +173,6 @@ async function* readFile(
     throw new YtdlError("INVALID_ARGUMENT", `Range start ${start} is outside itag ${itag}`);
   }
   const total = contentLength !== undefined && Number.isFinite(last) ? last - start + 1 : undefined;
-  // A resume can move the format between URL and SABR delivery; the other reader then continues.
   for (;;) {
     const sabr = session.format.url === undefined;
     const position = start + session.downloaded;
