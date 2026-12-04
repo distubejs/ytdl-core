@@ -69,6 +69,21 @@ describe("loadPlayer", () => {
     );
   });
 
+  test("a player that constructs a subclass at load keeps the inheritance call it depends on", async () => {
+    const subclass = [
+      HOOK,
+      "g.inherits=function(a,b){a.prototype=Object.create(b.prototype);a.prototype.constructor=a};",
+      "var Base=function(){};Base.prototype.dispose=function(){};",
+      "var Sub=function(){this.dispose()};",
+      "g.inherits(Sub,Base);",
+      "var instance=new Sub;",
+    ].join("");
+    const { fetch } = youtube({ a0000003: PLAYER.replace(HOOK, subclass) });
+    const player = await loadPlayer({ fetch, playerId: "a0000003" });
+    const [solved] = await player.solve([{ url: MEDIA }]);
+    expect(new URL(solved ?? "").searchParams.get("n")).toBe("xyz3");
+  });
+
   test("a slow player leaves the event loop free while it solves a batch", async () => {
     const slow = "var hook=function(){var t=Date.now();while(Date.now()-t<50){}};";
     const { fetch } = youtube({ a0000002: PLAYER.replace(HOOK, slow) });

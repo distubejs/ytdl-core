@@ -134,15 +134,16 @@ function prepare(source: string): vm.Context {
   const program = parseScript(source, { ranges: true });
   if (hasDynamicImport(program)) throw new Error("The player uses import()");
   const { block, skip } = playerBody(program);
-  // Top-level calls other than assignments touch the DOM; the builder needs only declarations.
-  const kept = block.body
-    .slice(skip)
-    .filter(
-      (node) =>
-        node.type !== "ExpressionStatement" ||
-        node.expression.type === "AssignmentExpression" ||
-        node.expression.type === "Literal",
-    );
+  const body = block.body.slice(skip);
+  const helpers = new Set(body.flatMap(prototypeHelper).map((node) => slice(source, node)));
+  // Top-level calls touch the DOM, except the inheritance helpers a load-time `new` depends on.
+  const kept = body.filter(
+    (node) =>
+      node.type !== "ExpressionStatement" ||
+      node.expression.type === "AssignmentExpression" ||
+      node.expression.type === "Literal" ||
+      (node.expression.type === "CallExpression" && helpers.has(slice(source, node.expression.callee))),
+  );
   const builders = kept.flatMap(builderNames).map((node) => slice(source, node));
   if (builders.length === 0) throw new Error('No function calls ("alr", "yes"); the player layout changed');
   const code = [
@@ -210,6 +211,21 @@ function builderNames(node: ESTree.Statement): ESTree.Node[] {
     }
   }
   return functions.filter(([, fn]) => fn.body?.body.some(isAlrYes)).map(([name]) => name);
+}
+
+function prototypeHelper(node: ESTree.Statement): ESTree.Node[] {
+  if (node.type !== "ExpressionStatement" || node.expression.type !== "AssignmentExpression") return [];
+  const { left, right } = node.expression;
+  if (right.type !== "FunctionExpression") return [];
+  const setsPrototype = right.body?.body.some(
+    (line) =>
+      line.type === "ExpressionStatement" &&
+      line.expression.type === "AssignmentExpression" &&
+      line.expression.left.type === "MemberExpression" &&
+      line.expression.left.property.type === "Identifier" &&
+      line.expression.left.property.name === "prototype",
+  );
+  return setsPrototype ? [left] : [];
 }
 
 function isAlrYes(node: ESTree.Statement): boolean {
