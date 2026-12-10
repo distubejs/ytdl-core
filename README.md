@@ -17,7 +17,7 @@ YouTube video info and downloads for Node.js. A DisTube fork of [fent/node-ytdl-
 - SABR-only formats, which on some clients means everything above 360p
 - Signatures solved locally, no remote service
 - Age-restricted videos with a cookie
-- PO tokens minted in a worker thread with no setup, for the clients that need one
+- PO tokens minted in a child process with no setup, for the clients and SABR sessions that need one
 - Proxies through any `fetch`
 
 ## Install

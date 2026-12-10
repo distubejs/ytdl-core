@@ -1,4 +1,3 @@
-import { parentPort } from "node:worker_threads";
 import { BotGuardClient } from "bgutils-js/botguard";
 import type { WebPoSignalOutput } from "bgutils-js/shared-types";
 import { buildURL, getHeaders, parseLooseJSON, USER_AGENT } from "bgutils-js/utils";
@@ -27,10 +26,7 @@ const HOMEPAGE = "https://www.youtube.com/";
 const CONSENT_COOKIE = "SOCS=CAI";
 const INTERPRETER_DOMAINS = ["google.com", "youtube.com"];
 
-if (!parentPort) throw new Error("po-token/worker runs only as a worker thread");
-const port = parentPort;
-
-// BgUtils and the BotGuard VM read these from globalThis; this thread exists so the host's stay untouched.
+// BgUtils and the BotGuard VM read these from globalThis; this process exists so the host's stay untouched.
 const dom = new JSDOM('<!DOCTYPE html><html lang="en"><head><title></title></head><body></body></html>', {
   url: "https://www.youtube.com/",
   referrer: "https://www.youtube.com/",
@@ -49,7 +45,7 @@ Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, co
 const fetches = new Map<number, { resolve(response: Response): void; reject(error: unknown): void }>();
 let nextFetchId = 0;
 
-// Functions cannot cross the thread boundary, so the host runs every request with its `fetch`.
+// Functions cannot cross the process boundary, so the host runs every request with its `fetch`.
 const proxiedFetch = ((url: string | URL, init?: RequestInit): Promise<Response> => {
   const id = nextFetchId++;
   const headers: Record<string, string> = {};
@@ -64,7 +60,7 @@ const proxiedFetch = ((url: string | URL, init?: RequestInit): Promise<Response>
     headers,
     body: typeof init?.body === "string" ? init.body : undefined,
   };
-  port.postMessage(request);
+  post(request);
   return new Promise((resolve, reject) => fetches.set(id, { resolve, reject }));
 }) as typeof fetch;
 
@@ -145,7 +141,7 @@ async function mint(identifier: string | undefined): Promise<string | undefined>
   return identifier === undefined ? undefined : minter.mintAsWebsafeString(identifier);
 }
 
-serve(
+const post = serve(
   (contentBinding) => mint(typeof contentBinding === "string" ? contentBinding : undefined),
   (message) => {
     const reply = message as FetchReply;

@@ -35,10 +35,12 @@ export type PoTokenProvider = GetPoToken & {
 
 const disposedError = () => new YtdlError("INVALID_STATE", "The PO token provider is disposed");
 
+// YouTube leaves SABR attestation pending for tokens BotGuard minted at UTC offset 0, which most servers run at.
+const MINT_TIME_ZONE = "America/New_York";
 const WORKER_URL = new URL(import.meta.url.endsWith(".ts") ? "./worker.ts" : "./worker.js", import.meta.url);
 
 /**
- * Starts a BotGuard worker thread and resolves once it can mint; rejects if BotGuard refuses the environment. A `Ytdl`
+ * Starts a BotGuard child process and resolves once it can mint; rejects if BotGuard refuses the environment. A `Ytdl`
  * without `getPoToken` starts its own; create one to share it across instances or to dispose it.
  */
 export async function createPoTokenProvider(options: PoTokenProviderOptions = {}): Promise<PoTokenProvider> {
@@ -73,12 +75,16 @@ export async function createPoTokenProvider(options: PoTokenProviderOptions = {}
   };
 
   const start = (): WorkerRpc => {
-    const started = startWorker(WORKER_URL, {
-      onMessage: (message) => void proxy(started, message as FetchRequest),
-      onStop: () => {
-        if (worker === started) worker = undefined;
+    const started = startWorker(
+      WORKER_URL,
+      {
+        onMessage: (message) => void proxy(started, message as FetchRequest),
+        onStop: () => {
+          if (worker === started) worker = undefined;
+        },
       },
-    });
+      { timeZone: MINT_TIME_ZONE },
+    );
     return started;
   };
 

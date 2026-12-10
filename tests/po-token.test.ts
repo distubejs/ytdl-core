@@ -2,7 +2,7 @@ import { afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as workerThreads from "node:worker_threads";
+import * as childProcess from "node:child_process";
 import { YtdlError } from "../src/errors.ts";
 import type { PoTokenProviderOptions, PoTokenRequest } from "../src/po-token/index.ts";
 import {
@@ -12,6 +12,7 @@ import {
   HOME_PAGE_URL,
   homePage,
   INTERPRETER,
+  TIME_ZONE_INTERPRETER,
   USER_AGENT_INTERPRETER,
   youTubeWithBotGuard,
 } from "./fake-botguard.ts";
@@ -28,13 +29,12 @@ import {
 import { sabrPlayable, sabrServer } from "./fake-sabr.ts";
 
 let workersStarted = 0;
-class CountingWorker extends workerThreads.Worker {
-  constructor(...args: ConstructorParameters<typeof workerThreads.Worker>) {
-    super(...args);
-    if (String(args[0]).includes("/po-token/")) workersStarted++;
-  }
-}
-mock.module("node:worker_threads", () => ({ ...workerThreads, Worker: CountingWorker }));
+const { fork } = childProcess;
+const countingFork = ((...args: Parameters<typeof fork>) => {
+  if (String(args[0]).includes("/po-token/")) workersStarted++;
+  return fork(...args);
+}) as typeof fork;
+mock.module("node:child_process", () => ({ ...childProcess, fork: countingFork }));
 const { createPoTokenProvider } = await import("../src/po-token/index.ts");
 const { Ytdl } = await import("../src/index.ts");
 type PoTokenProvider = Awaited<ReturnType<typeof createPoTokenProvider>>;
@@ -93,6 +93,13 @@ describe("createPoTokenProvider", () => {
     expect(userAgent).toStartWith("Mozilla/5.0 (");
     expect(headers?.get("cookie")).toContain("SOCS=CAI");
     expect(decode(await provider(request()))).toBe(`it-1|${userAgent}`);
+  });
+
+  test("mints away from UTC offset 0, whose tokens YouTube leaves pending, while the host runs on UTC", async () => {
+    const provider = await provide(fakeBotGuard({ ttl: 3600, threshold: 300, interpreters: [TIME_ZONE_INTERPRETER] }));
+
+    expect(new Date(2026, 0, 15).getTimezoneOffset()).toBe(0);
+    expect(decode(await provider(request()))).toBe("it-1|300");
   });
 
   test("minting writes nothing to standard output or standard error", async () => {

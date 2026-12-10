@@ -16,6 +16,7 @@ globalThis.fakeBotGuard = {
 };`;
 export const INTERPRETER = interpreter('text(integrity) + "|" + text(binding)');
 export const USER_AGENT_INTERPRETER = interpreter('text(integrity) + "|" + navigator.userAgent');
+export const TIME_ZONE_INTERPRETER = interpreter('text(integrity) + "|" + new Date(2026, 0, 15).getTimezoneOffset()');
 export const CRASHING_INTERPRETER = `
 setTimeout(() => { throw new Error("boom"); });
 globalThis.fakeBotGuard = { a() { return []; } };`;

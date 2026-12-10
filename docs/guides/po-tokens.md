@@ -9,18 +9,20 @@ Some [clients](../clients/), mweb, web_creator and web_music, only play with a p
 
 ## Built-in provider
 
-Without `getPoToken`, each `Ytdl` instance starts its own provider the first time it needs a token. The provider runs in a worker thread, so your process's globals stay untouched. It sends its requests through the `fetch` and `timeoutMs` you gave `Ytdl`, so it works behind the same proxy.
+Without `getPoToken`, each `Ytdl` instance starts its own provider the first time it needs a token. The provider runs BotGuard in a child process, so your process's globals stay untouched. It sends its requests through the `fetch` and `timeoutMs` you gave `Ytdl`, so it works behind the same proxy.
 
-- A lookup that an earlier client answers starts no worker. A SABR download always starts one, because it needs a token when it begins.
+The child process runs with `TZ=America/New_York`. YouTube leaves SABR attestation pending for a token that BotGuard minted at UTC offset 0, which stops the stream at about 60 seconds. Most servers and containers run at UTC. A `getPoToken` of your own should mint in a time zone away from UTC for the same reason.
+
+- A lookup that an earlier client answers starts no process. A SABR download always starts one, because it needs a token when it begins.
 - If the provider fails to start, that client's attempt fails with step `po-token` and the error as `cause`. The next request starts a fresh provider. See [Errors](../errors/#attempts).
-- There is nothing to dispose. The idle worker does not keep your process running.
-- The instance holds its worker until the process exits, so create one `Ytdl` per account or network identity, not one per request.
+- There is nothing to dispose. The idle provider does not keep your process running, and it exits with your process.
+- The instance holds its provider until your process exits, so create one `Ytdl` per account or network identity, not one per request.
 
-To keep the worker from starting at all, leave mweb, web_creator and web_music out of `clients`. A SABR download still starts one.
+To keep the provider from starting at all, leave mweb, web_creator and web_music out of `clients`. A SABR download still starts one.
 
 ## Sharing or disposing a provider
 
-`createPoTokenProvider` starts the same provider yourself. Pass it as `getPoToken` to share one worker across instances or to stop it on shutdown:
+`createPoTokenProvider` starts the same provider yourself. Pass it as `getPoToken` to share one provider across instances or to stop it on shutdown:
 
 ```ts
 import { createPoTokenProvider, Ytdl } from "@distube/ytdl-core";
