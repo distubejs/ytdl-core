@@ -597,4 +597,23 @@ describe("SABR delivery", () => {
     expect(retries).toEqual([{ attempt: 1, client: "visionos", reason: "SABR session failed" }]);
     expect(ranges).toEqual(["0-999", "6000-10999"]);
   });
+
+  test("a session whose attestation stays pending after media stops moves to a direct URL at the next segment", async () => {
+    const track = webmTrack(10);
+    const { ytdl, sabr } = sabrThenDirect(track, { pendingFromMs: 60_000 });
+    const { body, retries } = await download(ytdl, { quality: 251, startTimeMs: 0 });
+
+    expect(body).toEqual(Buffer.from(track.spec.bytes));
+    expect(retries).toEqual([{ attempt: 1, client: "visionos", reason: "SABR stream protection pending" }]);
+    expect(sabr.requests.filter((request) => request.playerTimeMs >= 60_000)).toHaveLength(3);
+  });
+
+  test("attestation that stays pending on every client fails REQUEST_FAILED naming stream protection", async () => {
+    const track = tenSecondSegments(10);
+    const { ytdl } = setup({ formats: [track], pendingFromMs: 60_000 });
+    const error = await downloadError(ytdl, { quality: 251, startTimeMs: 0 });
+
+    expect(error).toMatchObject({ code: "REQUEST_FAILED" });
+    expect((error as Error).cause).toMatchObject({ message: "itag 251: SABR stream protection pending" });
+  });
 });

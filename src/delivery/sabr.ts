@@ -10,6 +10,9 @@ import type { Session } from "./session.ts";
 import { type TimedCursor, unsent } from "./segments.ts";
 
 const SABR_REQUEST_RETRIES = 2;
+// YouTube answers each request with the status and no media once it stops serving an unattested session.
+const UNATTESTED_RESPONSES = 3;
+const ATTESTED = 1;
 
 type BuildSabrFormat = typeof import("googlevideo/utils").buildSabrFormat;
 type SabrFormat = ReturnType<BuildSabrFormat>;
@@ -120,17 +123,27 @@ export async function* readSabr(
     let wantedTrack: SabrTrack | undefined;
     const unread: CompletedSegment[] = [];
     const queued = new WeakSet<CompletedSegment>();
+    let unattested = 0;
+    let protection: YtdlError | undefined;
     const queueRecorded = () => {
       for (const segment of wantedTrack?.trackedSegments.values() ?? []) {
         if (queued.has(segment)) continue;
         queued.add(segment);
         unread.push(segment);
+        unattested = 0;
       }
     };
     stream.on("formatInitialization", (track) => {
       if (track.type === (format.hasVideo ? "video" : "audio")) wantedTrack = track;
     });
     stream.on("trackStateUpdate", queueRecorded);
+    stream.on("streamProtectionStatusUpdate", ({ status }) => {
+      if (status === ATTESTED) unattested = 0;
+      else if (++unattested >= UNATTESTED_RESPONSES && !protection) {
+        protection = new YtdlError("REQUEST_FAILED", `itag ${format.itag}: SABR stream protection pending`);
+        abort();
+      }
+    });
     // Known ceiling: a deep first `range.start` starts at time 0; the format's `indexRange` (sidx) would map bytes to time.
     const sessionStartMs =
       timed === undefined
@@ -156,7 +169,7 @@ export async function* readSabr(
           failure = error;
           return undefined;
         });
-        if (!read) break;
+        if (!read || protection) break;
         const { done, value } = read;
         if (done) {
           if (last === Infinity) return;
@@ -216,11 +229,15 @@ export async function* readSabr(
     if (mintFailure !== undefined) {
       throw new YtdlError("REQUEST_FAILED", `itag ${format.itag}: PO token minting failed`, { cause: mintFailure });
     }
-    const reason = redact(failure instanceof Error ? failure.message : String(failure));
-    const failed = new YtdlError("REQUEST_FAILED", `itag ${format.itag}: SABR session failed: ${reason}`, {
-      cause: failure,
-    });
-    await session.resume(lastStatus === 403 ? "HTTP 403" : "SABR session failed", failed);
+    if (protection) {
+      await session.resume("SABR stream protection pending", protection);
+    } else {
+      const reason = redact(failure instanceof Error ? failure.message : String(failure));
+      const failed = new YtdlError("REQUEST_FAILED", `itag ${format.itag}: SABR session failed: ${reason}`, {
+        cause: failure,
+      });
+      await session.resume(lastStatus === 403 ? "HTTP 403" : "SABR session failed", failed);
+    }
     if (session.format.url !== undefined) return;
   }
 }

@@ -26,6 +26,8 @@ try {
 
 During a download, a SABR stream that gets HTTP 403 from YouTube resumes, as described in [Resume](../download/#resume). `onRetry` receives `reason: "HTTP 403"`. From the second retry the failed client is skipped, so a persistent 403 moves the download to the next client.
 
+YouTube stops a SABR session at about 60 seconds of media when it does not accept the session's PO token, and answers every later request with "attestation pending" and no media. After three such answers in a row the session fails with `REQUEST_FAILED` and the message `SABR stream protection pending`, and the download resumes with `reason: "SABR stream protection pending"`. The fresh lookup prefers a client with URLs, so the download continues there at the next segment. When every resume ends the same way, the download fails with `REQUEST_FAILED` and that error as `cause`.
+
 A download stream emits the same errors as an `error` event, or rejects its reads for a web stream.
 
 Every code is listed in [`YtdlErrorCode`](../../api/enumerations/ytdlerrorcode/).

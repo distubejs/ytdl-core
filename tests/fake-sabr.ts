@@ -89,6 +89,8 @@ export interface SabrServerOptions {
   readonly omitByteOffsets?: (index: number) => boolean;
   readonly initOnlyOnLateStart?: boolean;
   readonly skipSegmentOnce?: number;
+  /** Answers every request from this player time with attestation pending and no media, as YouTube does at ~60 s. */
+  readonly pendingFromMs?: number;
 }
 
 export interface SabrRequest {
@@ -146,7 +148,9 @@ export function sabrServer(options: SabrServerOptions) {
     }
     const videoId = ustreamer.slice(USTREAMER_PREFIX.length);
 
-    const pending = options.requireAttestation === true && !poToken;
+    const pending =
+      (options.requireAttestation === true && !poToken) ||
+      (options.pendingFromMs !== undefined && playerTimeMs >= options.pendingFromMs);
     const tracks = body.clientAbrState?.enabledTrackTypesBitfield ?? EnabledTrackTypes.VIDEO_AND_AUDIO;
     const wanted = pending
       ? []
