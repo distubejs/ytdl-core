@@ -22,14 +22,32 @@ const stubPoToken = async () => "dG9rZW4";
 interface Setup extends Omit<SabrServerOptions, "formats" | "failOn"> {
   readonly formats?: readonly SabrFormatSpec[];
   readonly player?: FakeOptions["player"];
+  /** Answers player requests once the SABR server has been asked, as a resume would see. */
+  readonly afterSabr?: FakeOptions["player"];
   readonly media?: FakeOptions["media"];
   readonly failFrom?: number;
   readonly getPoToken?: (request: PoTokenRequest) => Promise<string>;
 }
 
-function setup({ formats = FORMATS, player, media, failFrom, getPoToken = stubPoToken, ...server }: Setup = {}) {
-  const yt = fakeYouTube({ player: player ?? (() => sabrPlayable(ID, formats)), media });
-  const failOn = failFrom === undefined ? undefined : (index: number) => index >= failFrom && yt.clients().length === 1;
+function setup({
+  formats = FORMATS,
+  player = () => sabrPlayable(ID, formats),
+  afterSabr,
+  media,
+  failFrom,
+  getPoToken = stubPoToken,
+  ...server
+}: Setup = {}) {
+  const yt = fakeYouTube({
+    player: (call) => (afterSabr && sabr.requests.length > 0 ? afterSabr(call) : player(call)),
+    media,
+  });
+  // Fails only the sessions of the first lookup, so a resume's lookup gets working ones.
+  let firstLookup: number | undefined;
+  const failOn =
+    failFrom === undefined
+      ? undefined
+      : (index: number) => index >= failFrom && yt.clients().length === (firstLookup ??= yt.clients().length);
   const sabr = sabrServer({ formats, failOn, ...server });
   return { yt, sabr, ytdl: new Ytdl({ fetch: sabr.fetch(yt.fetch), getPoToken, playerId: PLAYER_ID }) };
 }
@@ -59,6 +77,15 @@ function downloadError(ytdl: Ytdl, options: DownloadOptions): Promise<unknown> {
       () => undefined,
       (caught: unknown) => caught,
     );
+}
+
+function ranged(file: Uint8Array, seen: string[] = []) {
+  return (url: URL) => {
+    const range = url.searchParams.get("range") ?? "";
+    seen.push(range);
+    const [start = 0, end = 0] = range.split("-").map(Number);
+    return new Response(file.slice(start, end + 1));
+  };
 }
 
 const tenSecondSegments = (count: number): SabrFormatSpec => ({
@@ -253,17 +280,10 @@ describe("SABR delivery", () => {
   });
 
   test("a resume that answers with a direct URL finishes the bytes through ranged requests", async () => {
-    let answers = 0;
     const { ytdl } = setup({
       failFrom: 1,
-      player: () =>
-        answers++ === 0
-          ? sabrPlayable(ID, FORMATS)
-          : playable(ID, [audioFormat(251, { contentLength: String(AUDIO.bytes.length) })]),
-      media: (url) => {
-        const [start = 0, end = 0] = (url.searchParams.get("range") ?? "").split("-").map(Number);
-        return new Response(AUDIO.bytes.slice(start, end + 1));
-      },
+      afterSabr: () => playable(ID, [audioFormat(251, { contentLength: String(AUDIO.bytes.length) })]),
+      media: ranged(AUDIO.bytes),
     });
     const { body, retries } = await download(ytdl, { quality: 251, chunkSize: 7_000 });
 
@@ -272,13 +292,9 @@ describe("SABR delivery", () => {
   });
 
   test("a resume that offers another file under the same itag fails instead of stitching it", async () => {
-    let answers = 0;
     const stream = setup({
       failFrom: 1,
-      player: () =>
-        answers++ === 0
-          ? sabrPlayable(ID, FORMATS)
-          : playable(ID, [audioFormat(251, { contentLength: String(AUDIO.bytes.length - 1) })]),
+      afterSabr: () => playable(ID, [audioFormat(251, { contentLength: String(AUDIO.bytes.length - 1) })]),
     }).ytdl.download(ID, { quality: 251 });
     const error = await stream.toArray().then(
       () => undefined,
@@ -318,16 +334,21 @@ describe("SABR delivery", () => {
       return served(input, init);
     }) as typeof globalThis.fetch;
 
-    const { body, retries } = await download(new Ytdl({ fetch, playerId: PLAYER_ID, getPoToken: stubPoToken }), {
-      quality: 251,
+    const ytdl = new Ytdl({
+      fetch,
+      playerId: PLAYER_ID,
+      getPoToken: stubPoToken,
+      clients: ["visionos", "web_embedded"],
     });
+    const { body, retries } = await download(ytdl, { quality: 251 });
 
     expect(body).toEqual(Buffer.from(AUDIO.bytes));
     expect(retries).toEqual([
       { attempt: 1, client: "visionos", reason: "HTTP 403" },
       { attempt: 2, client: "visionos", reason: "HTTP 403" },
     ]);
-    expect(yt.clients()).toEqual([VISIONOS, VISIONOS, WEB_EMBEDDED]);
+    // Every answer is SABR-only, so each lookup asks both clients; the blocked VISIONOS goes last on the second resume.
+    expect(yt.clients()).toEqual([VISIONOS, WEB_EMBEDDED, VISIONOS, WEB_EMBEDDED, WEB_EMBEDDED, VISIONOS]);
   }, 15_000);
 
   test("an onProgress that throws ends the stream once with its error, without a retry or a gap", async () => {
@@ -402,7 +423,9 @@ describe("SABR delivery", () => {
     const { body } = await download(ytdl, { quality: 251 });
 
     expect(body).toEqual(Buffer.from(AUDIO.bytes));
-    expect(calls).toEqual([expect.objectContaining({ contentBinding: ID, client: "visionos" })]);
+    expect(calls.filter((call) => call.client === "visionos")).toEqual([
+      expect.objectContaining({ contentBinding: ID, client: "visionos" }),
+    ]);
     expect(sabr.requests.some((request) => request.poToken)).toBe(true);
   });
 
@@ -501,15 +524,11 @@ describe("SABR delivery", () => {
 
   test("a time-started session resumed onto a direct URL fails instead of reading bytes from the file start", async () => {
     const track = tenSecondSegments(10);
-    let answers = 0;
     const media: URL[] = [];
     const { ytdl } = setup({
       formats: [track],
       failFrom: 1,
-      player: () =>
-        answers++ === 0
-          ? sabrPlayable(ID, [track])
-          : playable(ID, [audioFormat(251, { contentLength: String(track.bytes.length) })]),
+      afterSabr: () => playable(ID, [audioFormat(251, { contentLength: String(track.bytes.length) })]),
       media: (url) => {
         media.push(url);
         return new Response(track.bytes.slice());

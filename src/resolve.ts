@@ -180,12 +180,20 @@ export class Resolver {
       const preferred = options.prefer.flatMap((client) => rungs.filter((rung) => rung.client === client));
       rungs = [...preferred, ...rungs.filter((rung) => !preferred.includes(rung))];
     }
+    let sabrOnly: Omit<Resolution, "attempts"> | undefined;
     for (const rung of rungs) {
       options.signal?.throwIfAborted();
       let replacedVisitor = false;
       for (;;) {
         const result = await this.#tryRung(rung, auth, videoId, options);
-        if ("formats" in result) return { ...result, attempts: records(attempts) };
+        if ("formats" in result) {
+          // SABR stops at about 60 s when YouTube leaves its attestation pending, so a client with URLs wins.
+          if (streamsOverSabr(result, options.format)) {
+            sabrOnly ??= result;
+            break;
+          }
+          return { ...result, attempts: records(attempts) };
+        }
         if (result.code === "BOT_CHECK" && !rung.signedIn && !replacedVisitor) {
           replacedVisitor = true;
           if (
@@ -200,6 +208,7 @@ export class Resolver {
         break;
       }
     }
+    if (sabrOnly) return { ...sabrOnly, attempts: records(attempts) };
     const best = mostSpecific(attempts);
     const countries =
       best?.code === "REGION_BLOCKED" && !best.availableCountries
@@ -338,6 +347,13 @@ export class Resolver {
           };
     }
   }
+}
+
+// Clients answer either with a URL for every format or with SABR for every adaptive one; a live video plays over HLS
+// or DASH whatever the answer.
+function streamsOverSabr(result: Omit<Resolution, "attempts">, wanted: FormatMetadata | undefined): boolean {
+  if (!result.sabr || at(result.player, "videoDetails", "isLive") === true) return false;
+  return !wanted || !result.formats.some((format) => format.url !== undefined && sameFormat(format, wanted));
 }
 
 function withPoToken(url: string, poToken: string): string {

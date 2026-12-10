@@ -19,6 +19,7 @@ const yt = new Ytdl({ clients: [Client.WebEmbedded, Client.Tv] });
 - web_music is the YouTube Music website. It plays songs and music live streams and answers "Video unavailable" for other videos, so it comes last. It has no signed-in attempt.
 - With a [cookie](../cookies/), a client that accepts one is asked again signed in, right after its signed-out request. web_creator is only asked signed in.
 - A client whose media URLs keep failing counts as blocked for ten minutes and moves to the end of the list.
+- An answer whose formats all stream over SABR goes after every later client: the first later answer with URLs wins, and the SABR answer plays only when none comes. YouTube stops a SABR session at about 60 seconds when it does not accept the PO token, while a URL plays to the end. Such a lookup asks every client, so it takes longer.
 
 ## What each client plays
 

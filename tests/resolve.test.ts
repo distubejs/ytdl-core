@@ -19,6 +19,7 @@ import {
   WEB_EMBEDDED,
   WEB_REMIX,
 } from "./fake-youtube.ts";
+import { sabrPlayable } from "./fake-sabr.ts";
 
 const ID = "aqz-KE-bpKQ";
 const PLAYER_ID = "aaaa0001";
@@ -73,6 +74,40 @@ describe("client order", () => {
       expect(call.body.contentCheckOk).toBe(true);
       expect(call.body.racyCheckOk).toBe(true);
     }
+  });
+
+  test("a client that streams its adaptive formats over SABR goes after a later client that answers URLs", async () => {
+    const audio = { itag: 251, mimeType: 'audio/webm; codecs="opus"', bytes: new Uint8Array(4000) };
+    // WEB_EMBEDDED lists one progressive format with a URL and an HLS manifest next to its SABR formats.
+    const embedded = sabrPlayable(ID, [audio]) as { streamingData: Record<string, unknown> };
+    embedded.streamingData.formats = [audioFormat(18, { mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"' })];
+    embedded.streamingData.hlsManifestUrl = `${MEDIA_HOST}/hls`;
+    const yt = fakeYouTube({
+      player: ({ client }) =>
+        client === VISIONOS ? unplayable("UNPLAYABLE", "") : client === WEB_EMBEDDED ? embedded : ciphered(ID),
+    });
+    const info = await new Ytdl({ fetch: yt.fetch, playerId: PLAYER_ID }).getInfo(ID);
+
+    expect(yt.clients()).toEqual([VISIONOS, WEB_EMBEDDED, TV]);
+    expect(info.client).toBe("tv");
+    expect(info.formats[0]?.url).toStartWith(MEDIA_HOST);
+  });
+
+  test("a SABR-only answer plays when no later client answers with URLs", async () => {
+    const audio = { itag: 251, mimeType: 'audio/webm; codecs="opus"', bytes: new Uint8Array(4000) };
+    const yt = fakeYouTube({
+      player: ({ client }) => (client === WEB_EMBEDDED ? sabrPlayable(ID, [audio]) : unplayable("UNPLAYABLE", "")),
+    });
+    const info = await new Ytdl({
+      fetch: yt.fetch,
+      playerId: PLAYER_ID,
+      clients: [Client.WebEmbedded, Client.Tv],
+    }).getInfo(ID);
+
+    expect(yt.clients()).toEqual([WEB_EMBEDDED, TV]);
+    expect(info.client).toBe("web_embedded");
+    expect(info.formats[0]?.url).toBeUndefined();
+    expect(info.sabr).toBeDefined();
   });
 
   test("a PO token rung's request and URLs carry the hook's token", async () => {
