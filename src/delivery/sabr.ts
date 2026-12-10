@@ -7,6 +7,7 @@ import { at, isRecord, list } from "../json.ts";
 import type { CompletedSegment } from "googlevideo/sabr-stream";
 import type { Track as SabrTrack } from "googlevideo/utils";
 import type { Session } from "./session.ts";
+import { type TimedCursor, unsent } from "./segments.ts";
 
 const SABR_REQUEST_RETRIES = 2;
 
@@ -61,7 +62,7 @@ export async function* readSabr(
   start: number,
   last: number,
   total: number | undefined,
-  startTimeMs: number | undefined,
+  timed: TimedCursor | undefined,
   signal: AbortSignal,
 ): AsyncGenerator<Uint8Array, void, undefined> {
   const [{ SabrStream }, { buildSabrFormat, EnabledTrackTypes }] = await Promise.all([
@@ -70,20 +71,9 @@ export async function* readSabr(
   ]);
   let position = start;
   const timeAtByte = new Map<number, number>();
-  let initSent = false;
-  let lastSentStartMs: number | undefined;
-  const switched = (cause: YtdlError): void => {
-    if (startTimeMs === undefined) return;
-    const { itag } = session.format;
-    throw new YtdlError("NO_FORMAT", `itag ${itag}: the resumed format has a URL and cannot start at a time`, {
-      cause,
-    });
-  };
   for (;;) {
     if (!(await session.ensureFresh())) {
-      if (session.format.url !== undefined) {
-        return switched(new YtdlError("REQUEST_FAILED", `itag ${session.format.itag}: URL expired`));
-      }
+      if (session.format.url !== undefined) return;
       continue;
     }
     const { info, format, delivery } = session;
@@ -126,6 +116,7 @@ export async function* readSabr(
           ),
       },
     });
+    const abort = () => void stream.abort().catch(ignore);
     let wantedTrack: SabrTrack | undefined;
     const unread: CompletedSegment[] = [];
     const queued = new WeakSet<CompletedSegment>();
@@ -142,9 +133,9 @@ export async function* readSabr(
     stream.on("trackStateUpdate", queueRecorded);
     // Known ceiling: a deep first `range.start` starts at time 0; the format's `indexRange` (sidx) would map bytes to time.
     const sessionStartMs =
-      startTimeMs === undefined
+      timed === undefined
         ? lastBoundaryAtOrBefore(timeAtByte, position)?.timeMs
-        : (lastSentStartMs ?? startTimeMs);
+        : (timed.lastSentStartMs ?? timed.startMs);
     const { audioStream, videoStream } = stream.start({
       audioFormat: audio,
       videoFormat: format.hasVideo ? wanted : undefined,
@@ -153,7 +144,6 @@ export async function* readSabr(
       maxRetries: SABR_REQUEST_RETRIES,
       startTimeMs: sessionStartMs,
     });
-    const abort = () => void stream.abort().catch(ignore);
     signal.addEventListener("abort", abort, { once: true });
     if (format.hasVideo) drain(audioStream).catch(ignore);
     const reader = (format.hasVideo ? videoStream : audioStream).getReader();
@@ -176,17 +166,17 @@ export async function* readSabr(
         const chunk = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
         queueRecorded();
         const segment = unread.shift();
-        if (startTimeMs !== undefined) {
+        if (timed !== undefined) {
           if (!segment) {
             failure = new Error("a media chunk arrived without its segment header");
             break;
           }
           if (segment.mediaHeader.isInitializationSegment) {
-            if (initSent) continue;
-            initSent = true;
+            if (timed.initSent) continue;
+            timed.initSent = true;
           } else {
-            if (segment.endTimeMs <= startTimeMs || segment.startTimeMs <= (lastSentStartMs ?? -1)) continue;
-            lastSentStartMs = segment.startTimeMs;
+            if (!unsent(timed, segment.startTimeMs, segment.endTimeMs)) continue;
+            timed.lastSentStartMs = Math.floor(segment.startTimeMs);
           }
           position += chunk.length;
           session.progress(chunk.length, total);
@@ -231,6 +221,6 @@ export async function* readSabr(
       cause: failure,
     });
     await session.resume(lastStatus === 403 ? "HTTP 403" : "SABR session failed", failed);
-    if (session.format.url !== undefined) return switched(failed);
+    if (session.format.url !== undefined) return;
   }
 }

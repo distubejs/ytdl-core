@@ -38,22 +38,22 @@ The package is ESM-only and has no default export. `import ytdl from "@distube/y
 
 ## Options
 
-| 4.x                           | v5                                                                                                                                                                                           |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `quality: "highestaudio"`     | `quality: Quality.HighestAudio`; every string has a `Quality` value                                                                                                                          |
-| `filter: "audioonly"`         | `filter: { hasAudio: true, hasVideo: false }`; see the [string mapping](../formats/#filter)                                                                                                  |
-| `format`                      | `format`, unchanged                                                                                                                                                                          |
-| `range: { start, end }`       | `range`, unchanged                                                                                                                                                                           |
-| `begin`                       | `startTimeMs` in milliseconds, for SABR formats only; see [Start time](../download/#start-time). 4.x also used `&begin=` to seek live and direct formats, and v5 has no equivalent for those |
-| `dlChunkSize`                 | `chunkSize`; there is no unchunked mode                                                                                                                                                      |
-| `liveBuffer`, `highWaterMark` | unchanged                                                                                                                                                                                    |
-| `lang`                        | `new Ytdl({ lang })`                                                                                                                                                                         |
-| `agent`, `requestOptions`     | `new Ytdl({ fetch })`                                                                                                                                                                        |
-| `fetch` (4.16)                | `new Ytdl({ fetch })`. v5 calls it like the standard `fetch(input, init)`, not with undici `request` options, so set a dispatcher or proxy inside it; see [Proxies](../proxies/)             |
-| `requestCallback`             | none; 4.15.1 never called it                                                                                                                                                                 |
-| `rewriteRequest`              | none; change the URL or init in a wrapper around `fetch`                                                                                                                                     |
-| `IPv6Block`                   | a `fetch` bound to one local address; see [Proxies](../proxies/)                                                                                                                             |
-| `playerClients`               | `new Ytdl({ clients })` with `Client` values; see [Clients](../clients/)                                                                                                                     |
+| 4.x                           | v5                                                                                                                                                                                                                   |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `quality: "highestaudio"`     | `quality: Quality.HighestAudio`; every string has a `Quality` value                                                                                                                                                  |
+| `filter: "audioonly"`         | `filter: { hasAudio: true, hasVideo: false }`; see the [string mapping](../formats/#filter)                                                                                                                          |
+| `format`                      | `format`, unchanged                                                                                                                                                                                                  |
+| `range: { start, end }`       | `range`, unchanged                                                                                                                                                                                                   |
+| `begin`                       | `startTimeMs` in milliseconds, for SABR formats and WebM or MP4 files with a seek index; see [Start time](../download/#start-time). 4.x also used `&begin=` to seek live formats, and v5 has no equivalent for those |
+| `dlChunkSize`                 | `chunkSize`; there is no unchunked mode                                                                                                                                                                              |
+| `liveBuffer`, `highWaterMark` | unchanged                                                                                                                                                                                                            |
+| `lang`                        | `new Ytdl({ lang })`                                                                                                                                                                                                 |
+| `agent`, `requestOptions`     | `new Ytdl({ fetch })`                                                                                                                                                                                                |
+| `fetch` (4.16)                | `new Ytdl({ fetch })`. v5 calls it like the standard `fetch(input, init)`, not with undici `request` options, so set a dispatcher or proxy inside it; see [Proxies](../proxies/)                                     |
+| `requestCallback`             | none; 4.15.1 never called it                                                                                                                                                                                         |
+| `rewriteRequest`              | none; change the URL or init in a wrapper around `fetch`                                                                                                                                                             |
+| `IPv6Block`                   | a `fetch` bound to one local address; see [Proxies](../proxies/)                                                                                                                                                     |
+| `playerClients`               | `new Ytdl({ clients })` with `Client` values; see [Clients](../clients/)                                                                                                                                             |
 
 ## Stream events
 

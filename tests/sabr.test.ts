@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { Ytdl, YtdlError } from "../src/index.ts";
 import type { DownloadOptions, PoTokenRequest, ProgressEvent, RetryEvent, VideoInfo } from "../src/index.ts";
 import { audioFormat, fakeYouTube, type FakeOptions, playable, VISIONOS, WEB_EMBEDDED } from "./fake-youtube.ts";
-import { type SabrFormatSpec, sabrPlayable, sabrServer, type SabrServerOptions } from "./fake-sabr.ts";
+import {
+  type IndexedTrack,
+  mp4Track,
+  type SabrFormatSpec,
+  sabrPlayable,
+  sabrServer,
+  type SabrServerOptions,
+  webmTrack,
+} from "./fake-sabr.ts";
 
 const ID = "aqz-KE-bpKQ";
 const PLAYER_ID = "aaaa0001";
@@ -86,6 +94,22 @@ function ranged(file: Uint8Array, seen: string[] = []) {
     const [start = 0, end = 0] = range.split("-").map(Number);
     return new Response(file.slice(start, end + 1));
   };
+}
+
+const direct = ({ spec, ranges }: IndexedTrack) =>
+  playable(ID, [
+    audioFormat(spec.itag, { mimeType: spec.mimeType, contentLength: String(spec.bytes.length), ...ranges }),
+  ]);
+
+function sabrThenDirect(track: IndexedTrack, server: Omit<Setup, "formats" | "afterSabr" | "media"> = {}) {
+  const ranges: string[] = [];
+  const setUp = setup({
+    ...server,
+    formats: [track.spec],
+    afterSabr: () => direct(track),
+    media: ranged(track.spec.bytes, ranges),
+  });
+  return { ...setUp, ranges };
 }
 
 const tenSecondSegments = (count: number): SabrFormatSpec => ({
@@ -508,7 +532,7 @@ describe("SABR delivery", () => {
     expect(sabr.requests).toEqual([]);
   });
 
-  test("a direct format rejects a start time before any media request", async () => {
+  test("a direct format without a seek index rejects a start time before any media request", async () => {
     const media: URL[] = [];
     const { ytdl } = setup({
       player: () => playable(ID, [audioFormat(251, { contentLength: "1000" })]),
@@ -522,26 +546,55 @@ describe("SABR delivery", () => {
     expect(media).toEqual([]);
   });
 
-  test("a time-started session resumed onto a direct URL fails instead of reading bytes from the file start", async () => {
-    const track = tenSecondSegments(10);
-    const media: URL[] = [];
+  test.each([
+    ["WebM Cues", webmTrack(6), 251, 45_000, 5_000],
+    ["an MP4 sidx", mp4Track(6), 140, 25_000, 3_000],
+  ])(
+    "a direct file with %s streams its header and index, then from the segment containing the time",
+    async (_, track, itag, startTimeMs, firstByte) => {
+      const ranges: string[] = [];
+      const { sabr, ytdl } = setup({ player: () => direct(track), media: ranged(track.spec.bytes, ranges) });
+      const { body, progress, retries } = await download(ytdl, { quality: itag, startTimeMs });
+
+      expect(body).toEqual(Buffer.concat([track.spec.bytes.subarray(0, 1_000), track.spec.bytes.subarray(firstByte)]));
+      expect(ranges[0]).toBe("0-999");
+      expect(retries).toEqual([]);
+      expect(sabr.requests).toEqual([]);
+      expect(progress.at(-1)?.total).toBeUndefined();
+    },
+  );
+
+  test("a direct time-started read that breaks inside a segment resends that whole segment once", async () => {
+    const track = webmTrack(6);
+    let broken = false;
     const { ytdl } = setup({
-      formats: [track],
-      failFrom: 1,
-      afterSabr: () => playable(ID, [audioFormat(251, { contentLength: String(track.bytes.length) })]),
+      player: () => direct(track),
       media: (url) => {
-        media.push(url);
-        return new Response(track.bytes.slice());
+        const [start = 0, end = 0] = (url.searchParams.get("range") ?? "").split("-").map(Number);
+        if (broken || start === 0) return new Response(track.spec.bytes.slice(start, end + 1));
+        broken = true;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(track.spec.bytes.slice(start, start + 1_500));
+            controller.error(new Error("connection reset"));
+          },
+        });
+        return new Response(body);
       },
     });
+    const { body, retries } = await download(ytdl, { quality: 251, startTimeMs: 25_000 });
 
-    const error = await downloadError(ytdl, { quality: 251, startTimeMs: 45_000 });
+    expect(body).toEqual(Buffer.concat([track.spec.bytes.subarray(0, 1_000), track.spec.bytes.subarray(3_000)]));
+    expect(retries.map((retry) => retry.reason)).toEqual(["response broke off"]);
+  });
 
-    expect(error).toMatchObject({ code: "NO_FORMAT" });
-    expect((error as Error).cause).toMatchObject({
-      code: "REQUEST_FAILED",
-      message: expect.stringContaining("SABR session failed"),
-    });
-    expect(media).toEqual([]);
+  test("a time-started session resumed onto a direct URL continues at the next segment without gap or repeat", async () => {
+    const track = webmTrack(10);
+    const { ytdl, ranges } = sabrThenDirect(track, { failFrom: 1 });
+    const { body, retries } = await download(ytdl, { quality: 251, startTimeMs: 45_000 });
+
+    expect(body).toEqual(Buffer.concat([track.spec.bytes.subarray(0, 1_000), track.spec.bytes.subarray(5_000)]));
+    expect(retries).toEqual([{ attempt: 1, client: "visionos", reason: "SABR session failed" }]);
+    expect(ranges).toEqual(["0-999", "6000-10999"]);
   });
 });

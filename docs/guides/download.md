@@ -47,7 +47,7 @@ declare const info: VideoInfo;
 const media = yt.open(info, chooseFormat(info.formats, { quality: Quality.HighestAudio }));
 
 media.read({ range: { start: 0, end: 1_048_575 } }).pipe(createWriteStream("head.webm"));
-media.read({ startTimeMs: 90_000 }); // a SABR format only, see Start time
+media.read({ startTimeMs: 90_000 }); // see Start time
 ```
 
 When a read resumes on a fresh lookup, `media.info` and `media.format` become the fresh ones and later reads start from them, so a seek after an hour doesn't look the video up again. `open` throws `NO_FORMAT` for a format that isn't in `info.formats`.
@@ -86,7 +86,7 @@ yt.download(info, { range: { start: 5_000_000 } }); // from 5 MB to the end
 
 ## Start time
 
-A format without a `url` streams over YouTube's SABR protocol, and only such a format can start at a time instead. `startTimeMs` starts at the media segment that contains it, so the first media bytes may come a few seconds early:
+A format without a `url` streams over YouTube's SABR protocol, and a WebM or MP4 file with a `url` lists a seek index (`indexRange`). Either can start at a time instead. `startTimeMs` starts at the media segment that contains it, so the first media bytes may come a few seconds early:
 
 ```ts
 import { Ytdl, type VideoFormat, type VideoInfo } from "@distube/ytdl-core";
@@ -98,7 +98,7 @@ declare const format: VideoFormat;
 yt.download(info, { format, startTimeMs: 90_000 }); // from about 1:30 to the end
 ```
 
-The stream sends the format's initialization segment first, then media to the end, and `onProgress` reports no `total`. `startTimeMs` with a format that has a `url`, or with `range`, fails with `INVALID_ARGUMENT`. Seek those formats with `range` through their container index.
+The stream sends the file's header and seek index first, then whole media segments to the end, and `onProgress` reports no `total`. When a resume moves the read between SABR and a URL, it continues at the next segment, so the bytes have no gap and no repeat. `startTimeMs` with `range`, or with a format that has a `url` but no seek index, such as a live format, fails with `INVALID_ARGUMENT`.
 
 ## Progress
 

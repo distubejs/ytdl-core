@@ -232,3 +232,140 @@ export function sabrServer(options: SabrServerOptions) {
     requests: requests as readonly SabrRequest[],
   };
 }
+
+export interface IndexedTrack {
+  readonly spec: SabrFormatSpec;
+  /** The format's `initRange` and `indexRange` as InnerTube lists them. */
+  readonly ranges: Record<string, { readonly start: string; readonly end: string }>;
+}
+
+const SEGMENT_BYTES = 1_000;
+const be = (value: number, length: number) =>
+  Array.from({ length }, (_, index) => Math.floor(value / 256 ** (length - 1 - index)) % 256);
+const ebml = (id: readonly number[], data: readonly number[]) => [
+  ...id,
+  0x40 | (data.length >> 8),
+  data.length & 0xff,
+  ...data,
+];
+const ranges = (indexStart: number) => ({
+  initRange: { start: "0", end: String(indexStart - 1) },
+  indexRange: { start: String(indexStart), end: String(SEGMENT_BYTES - 1) },
+});
+
+// Media segment i fills bytes [(i + 1) * 1000, (i + 2) * 1000) and starts at the time the SABR fake gives it.
+function indexedBytes(head: readonly number[], count: number, marker: readonly number[]): Uint8Array {
+  const bytes = new Uint8Array((count + 1) * SEGMENT_BYTES);
+  bytes.set(head);
+  for (let segment = 1; segment <= count; segment++) {
+    const at = segment * SEGMENT_BYTES;
+    for (let offset = 0; offset < SEGMENT_BYTES; offset++) bytes[at + offset] = (segment * 31 + offset) % 256;
+    bytes.set(marker, at);
+  }
+  return bytes;
+}
+
+export function webmTrack(count: number, durationMs = count * 10_000): IndexedTrack {
+  const segmentData = 4 + 1 + 7 + 4 + 8;
+  const info = [0x15, 0x49, 0xa9, 0x66, 0x87, 0x2a, 0xd7, 0xb1, 0x83, 0x0f, 0x42, 0x40];
+  const cuePoints = Array.from({ length: count }, (_, segment) => {
+    const time = Math.round((segment * durationMs) / count);
+    const position = (segment + 1) * SEGMENT_BYTES - segmentData;
+    return [0xbb, 0x91, 0xb3, 0x84, ...be(time, 4), 0xb7, 0x89, 0xf7, 0x81, 0x01, 0xf1, 0x84, ...be(position, 4)];
+  }).flat();
+  const cues = ebml([0x1c, 0x53, 0xbb, 0x6b], cuePoints);
+  const indexStart = SEGMENT_BYTES - cues.length;
+  const voidData = Array.from({ length: indexStart - segmentData - info.length - 3 }, () => 0);
+  const head = [
+    0x1a,
+    0x45,
+    0xdf,
+    0xa3,
+    0x87,
+    0x42,
+    0x82,
+    0x84,
+    0x77,
+    0x65,
+    0x62,
+    0x6d,
+    0x18,
+    0x53,
+    0x80,
+    0x67,
+    0x01,
+    ...be(count * SEGMENT_BYTES + SEGMENT_BYTES - segmentData, 7),
+    ...info,
+    ...ebml([0xec], voidData),
+    ...cues,
+  ];
+  const bytes = indexedBytes(head, count, [0x1f, 0x43, 0xb6, 0x75]);
+  return {
+    spec: { itag: 251, mimeType: 'audio/webm; codecs="opus"', bytes, segments: count, durationMs },
+    ranges: ranges(indexStart),
+  };
+}
+
+// 438,720 ticks at 44.1 kHz is 9,948.299 ms, a fractional segment length like YouTube's AAC files.
+export function mp4Track(count: number, durationMs = count * 9_948.3): IndexedTrack {
+  const timescale = 44_100;
+  const sidxLength = 32 + 12 * count;
+  const indexStart = SEGMENT_BYTES - sidxLength;
+  const references = Array.from({ length: count }, () => [
+    ...be(SEGMENT_BYTES, 4),
+    ...be(Math.round((durationMs / count) * (timescale / 1000)), 4),
+    0x90,
+    0,
+    0,
+    0,
+  ]).flat();
+  const head = [
+    0,
+    0,
+    0,
+    16,
+    0x66,
+    0x74,
+    0x79,
+    0x70,
+    0x64,
+    0x61,
+    0x73,
+    0x68,
+    0,
+    0,
+    0,
+    0,
+    ...be(indexStart - 16, 4),
+    0x6d,
+    0x6f,
+    0x6f,
+    0x76,
+    ...Array.from({ length: indexStart - 24 }, () => 0),
+    ...be(sidxLength, 4),
+    0x73,
+    0x69,
+    0x64,
+    0x78,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    ...be(timescale, 4),
+    ...be(0, 4),
+    ...be(0, 4),
+    0,
+    0,
+    ...be(count, 2),
+    ...references,
+  ];
+  const bytes = indexedBytes(head, count, [0, 0, 0x03, 0xe8, 0x6d, 0x6f, 0x6f, 0x66]);
+  return {
+    spec: { itag: 140, mimeType: 'audio/mp4; codecs="mp4a.40.2"', bytes, segments: count, durationMs },
+    ranges: ranges(indexStart),
+  };
+}

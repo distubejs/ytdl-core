@@ -8,14 +8,16 @@ import type { LookupOptions } from "../ytdl.ts";
 import { readDash } from "./dash.ts";
 import { readLive } from "./hls.ts";
 import { readSabr } from "./sabr.ts";
+import { readTimed, type TimedCursor } from "./segments.ts";
 import { readBody, Session } from "./session.ts";
 
 export interface ReadOptions extends LookupOptions {
   /** Inclusive byte range of the format. */
   readonly range?: { readonly start?: number; readonly end?: number };
   /**
-   * Milliseconds to start at, for a format without a `url` and without `range`. The stream sends the
-   * initialization segment, then media from the segment containing this time, and reports no total.
+   * Milliseconds to start at, without `range`, for a format without a `url` or a WebM or MP4 file with a seek index.
+   * The stream sends the file's header and seek index, then media from the segment containing this time, and reports
+   * no total. A read that moves between SABR and a URL continues at the next segment.
    */
   readonly startTimeMs?: number;
   /**
@@ -144,13 +146,19 @@ async function* generate(
   }
 }
 
-function checkStartTime({ startTimeMs, range }: ReadOptions, { itag, url }: VideoFormat): void {
+function checkStartTime({ startTimeMs, range }: ReadOptions, format: VideoFormat): void {
   if (startTimeMs === undefined) return;
   if (!Number.isFinite(startTimeMs) || startTimeMs < 0) {
     throw new YtdlError("INVALID_ARGUMENT", `startTimeMs must be a finite number from 0, got ${startTimeMs}`);
   }
   if (range !== undefined) throw new YtdlError("INVALID_ARGUMENT", "startTimeMs cannot be combined with range");
-  if (url !== undefined) throw new YtdlError("INVALID_ARGUMENT", `itag ${itag}: startTimeMs needs a SABR format`);
+  const indexed = format.indexRange !== undefined && format.contentLength !== undefined;
+  if (format.url !== undefined && (!indexed || (format.container !== "webm" && format.container !== "mp4"))) {
+    throw new YtdlError(
+      "INVALID_ARGUMENT",
+      `itag ${format.itag}: startTimeMs needs a SABR format or a WebM or MP4 file with a seek index`,
+    );
+  }
 }
 
 async function* readFile(
@@ -173,10 +181,13 @@ async function* readFile(
     throw new YtdlError("INVALID_ARGUMENT", `Range start ${start} is outside itag ${itag}`);
   }
   const total = contentLength !== undefined && Number.isFinite(last) ? last - start + 1 : undefined;
+  const timed: TimedCursor | undefined =
+    startTimeMs === undefined ? undefined : { startMs: startTimeMs, initSent: false, lastSentStartMs: undefined };
   for (;;) {
     const sabr = session.format.url === undefined;
     const position = start + session.downloaded;
-    if (sabr) yield* readSabr(session, position, last, total, startTimeMs, signal);
+    if (sabr) yield* readSabr(session, position, last, total, timed, signal);
+    else if (timed) yield* readTimed(session, timed, chunkSize);
     else yield* readRanged(session, position, last, total, chunkSize);
     if ((session.format.url === undefined) === sabr) return;
   }
